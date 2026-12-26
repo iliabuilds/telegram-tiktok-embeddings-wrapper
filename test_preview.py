@@ -86,6 +86,20 @@ def handle(text):
 assert handle("look http://vm.tiktok.com/video") == ["send", "delete"]
 assert handle("look http://vm.tiktok.com/landing") == []
 
+# The fallback domain is asked only when the main one has no media.
+main.DOMAINS["instagram.com"] = "first.example"
+main.FALLBACK_DOMAINS["instagram.com"] = "second.example"
+main.bot.send_message = lambda **kw: calls.append(kw["text"].split('"')[1])
+for alive, expected in (
+    ("first", ["ask first", "http://first.example/p/1", "delete"]),
+    ("second", ["ask first", "ask second", "http://second.example/p/1", "delete"]),
+    ("none", ["ask first", "ask second"]),
+):
+    main.preview_loads = lambda url, alive=alive: (
+        calls.append("ask " + url.split("/")[2].split(".")[0]) or alive in url
+    )
+    assert handle("http://instagram.com/p/1") == expected, (alive, calls)
+
 # No request at all: links that would point it at another host, and home pages.
 main.preview_loads = lambda url: calls.append(url) or True
 for text in (

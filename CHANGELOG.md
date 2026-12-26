@@ -1,5 +1,6 @@
 # Changelog
 
+- 2026-12-26: An Instagram link that `oginstagram.com` cannot show is tried on `instagramkk.com` before the bot gives up. (Opus 5.6)
 - 2026-12-26: `start.sh`, `stop.sh` and `update.sh` work from the folder they are in instead of a fixed `/srv` path; the README clones from the current repository address. (Opus 5.6)
 - 2026-12-26: Removed `/dota` and `/settaggroup`, which only set the tag list for it. `/play`, `/party` and `/leave` stay. (Opus 5.6)
 - 2026-12-26: The default Instagram preview domain is `oginstagram.com` (12 of 12 test posts, `instagramkk.com` 9 of 12); the preview check also accepts a page whose `og:image` loads, which is how it serves photos. An existing `domains.json` keeps its value until `/setdomain instagram.com oginstagram.com`. (Opus 5.6)

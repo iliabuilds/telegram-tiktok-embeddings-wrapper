@@ -65,6 +65,8 @@ DEFAULT_DOMAINS = {
     "instagram.com": "oginstagram.com",
     "tiktok.com": "tnktok.com",
 }
+# Tried when the main preview domain has no media: each service misses some posts.
+FALLBACK_DOMAINS = {"instagram.com": "instagramkk.com"}
 
 # Через сколько минут после времени готовности инвайт считается протухшим.
 PARTY_INVITE_RESET_MINUTES = int(os.getenv("PARTY_INVITE_RESET_MINUTES", "120"))
@@ -440,10 +442,13 @@ def replace_links(message):
 
     path_no_args = path.split("?")[0]
 
-    # Превью-ссылка — на превью-домен без поддоменов оригинала
-    # (иначе получаются несуществующие хосты вроде vm.kksav.com).
-    preview_url = f"{protocol}{preview_domain}{path}"
-    if not preview_loads(preview_url):
+    # The preview link drops the original's subdomains: hosts like vm.kksav.com
+    # do not exist.
+    for domain in filter(None, (preview_domain, FALLBACK_DOMAINS.get(main_domain))):
+        preview_url = f"{protocol}{domain}{path}"
+        if preview_loads(preview_url):
+            break
+    else:
         return  # leave the original message alone
 
     # Оригинальная ссылка — с поддоменами, чтобы реально открывалась.
