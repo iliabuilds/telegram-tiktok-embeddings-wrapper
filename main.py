@@ -39,7 +39,7 @@ ADMIN_IDS: set[str] = {
 # group(1) — протокол, group(2) — поддомены, group(3) — опциональный kk,
 # group(4) — домен, group(5) — путь
 URL_PATTERN = re.compile(
-    r"(?i)(?<!\w)(https?://)?((?:[\w-]+\.)*)(kk)?(instagram\.com|tiktok\.com|twitter\.com|x\.com)(\S*)"
+    r"(?i)(?<!\w)(https?://)?((?:[\w-]+\.)*)(kk)?(instagram\.com|tiktok\.com)(\S*)"
 )
 
 DATA_DIR = os.getenv("DATA_DIR", ".")
@@ -50,8 +50,6 @@ TAG_MEMBERS_FILENAME = os.path.join(DATA_DIR, "tag_members.json")
 DEFAULT_DOMAINS = {
     "instagram.com": "instagramkk.com",
     "tiktok.com": "kksav.com",
-    "twitter.com": "kksav.com",
-    "x.com": "kksav.com",
 }
 
 # Через сколько минут после времени готовности инвайт считается протухшим.
@@ -73,7 +71,12 @@ def save_json(path: str, data: Any) -> None:
         json.dump(data, f, ensure_ascii=False, indent=4)
 
 
-DOMAINS: dict[str, str] = load_json(DOMAINS_FILENAME, dict(DEFAULT_DOMAINS))
+# A saved domains.json may still list sites the bot no longer supports: drop them.
+DOMAINS: dict[str, str] = {
+    original: preview
+    for original, preview in load_json(DOMAINS_FILENAME, DEFAULT_DOMAINS).items()
+    if original in DEFAULT_DOMAINS
+}
 if not os.path.exists(DOMAINS_FILENAME):
     save_json(DOMAINS_FILENAME, DOMAINS)
 
@@ -324,7 +327,7 @@ HELP_TEXT = "\n".join(
         "",
         "<b>Прочее:</b>",
         "/help — эта справка",
-        "Ссылки на instagram / tiktok / x подменяются на превью автоматически",
+        "Ссылки на instagram / tiktok подменяются на превью автоматически",
     ]
 )
 
