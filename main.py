@@ -8,7 +8,7 @@ import re
 import threading
 from collections import defaultdict
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 import telebot
@@ -43,17 +43,20 @@ ADMIN_IDS: set[str] = {
 # group(1): protocol, group(2): subdomains, group(3): optional kk,
 # group(4): domain, group(5): path. The path must start with "/": the bot fetches
 # the rebuilt URL, and "tiktok.com@evil.host/x" would send it to another host.
+# A link to the home page has no post to show, so it does not match.
 URL_PATTERN = re.compile(
-    r"(?i)(?<!\w)(https?://)?((?:[\w-]+\.)*)(kk)?(instagram\.com|tiktok\.com)(/\S*)"
+    r"(?i)(?<!\w)(https?://)?((?:[\w-]+\.)*)(kk)?(instagram\.com|tiktok\.com)(/[^\s/?#]\S*)"
 )
 
 # Preview services answer with media only to Telegram's own crawler.
 PREVIEW_HEADERS = {"User-Agent": "TelegramBot (like TwitterBot)"}
 PREVIEW_TIMEOUT_SECONDS = 10
 PREVIEW_PAGE_BYTES = 256 * 1024
-OG_VIDEO_RE = re.compile(
-    r"""(?i)<meta(?=[^>]*["']og:video["'])[^>]*\bcontent=["']([^"']+)"""
-)
+# Tried in this order: a post with a video usually has a cover image as well.
+OG_MEDIA_RES = [
+    re.compile(rf"""(?i)<meta(?=[^>]*["']{tag}["'])[^>]*\bcontent=["']([^"']+)""")
+    for tag in ("og:video", "og:image")
+]
 
 DATA_DIR = os.getenv("DATA_DIR", ".")
 os.makedirs(DATA_DIR, exist_ok=True)
@@ -61,7 +64,7 @@ DOMAINS_FILENAME = os.path.join(DATA_DIR, "domains.json")
 TAG_MEMBERS_FILENAME = os.path.join(DATA_DIR, "tag_members.json")
 
 DEFAULT_DOMAINS = {
-    "instagram.com": "instagramkk.com",
+    "instagram.com": "oginstagram.com",
     "tiktok.com": "tnktok.com",
 }
 
@@ -425,15 +428,17 @@ def preview_loads(url: str) -> bool:
     """Tell whether the preview link really leads to a video or an image.
 
     Dead links usually end in a 200 HTML page, so the content type decides. Media
-    bodies are never downloaded. An HTML page counts only when its og:video loads:
-    og:image is often just the service's logo.
+    bodies are never downloaded. An HTML page counts when its og:video or og:image
+    loads, unless the service gave up and redirected back to the original site.
     """
     # ponytail: the timeout is per read, not per check; add a deadline if a service drips.
+    # ponytail: a service that puts its logo in og:image on dead links (tiktokez.com)
+    # passes; compare with the og:image of its home page if such a domain is ever set.
     try:
         with requests.Session() as session:
             session.max_redirects = 5
             session.headers.update(PREVIEW_HEADERS)
-            for _ in range(2):  # the link itself, then the og:video of its page
+            for _ in range(2):  # the link itself, then the media of its page
                 with session.get(
                     url, stream=True, timeout=PREVIEW_TIMEOUT_SECONDS
                 ) as response:
@@ -444,11 +449,16 @@ def preview_loads(url: str) -> bool:
                         return True
                     if not content_type.startswith("text/html"):
                         return False
-                    page = response.raw.read(PREVIEW_PAGE_BYTES, decode_content=True)
-                    video = OG_VIDEO_RE.search(page.decode("utf-8", "replace"))
-                    if video is None:
+                    host = urlsplit(response.url).hostname or ""
+                    if host.removeprefix("www.") in DEFAULT_DOMAINS:
                         return False
-                    url = urljoin(response.url, html.unescape(video.group(1)))
+                    page = response.raw.read(
+                        PREVIEW_PAGE_BYTES, decode_content=True
+                    ).decode("utf-8", "replace")
+                    media = next(filter(None, (r.search(page) for r in OG_MEDIA_RES)), None)
+                    if media is None:
+                        return False
+                    url = urljoin(response.url, html.unescape(media.group(1)))
     except Exception as e:
         print(f"Preview check failed: {e}")
     return False

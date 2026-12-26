@@ -30,14 +30,16 @@ PAGES = {
     "/card-reversed": (200, HTML, og('<meta content="/video" property="og:video">')),
     "/card-dead-video": (200, HTML, og('<meta property="og:video" content="/404"/>')),
     "/card-loop": (200, HTML, og('<meta property="og:video" content="/card-loop"/>')),
-    "/card-logo": (200, HTML, og('<meta property="og:image" content="/image"/>')),
-    "/landing": (302, {"Location": "/card-logo"}, b""),
+    "/card-image": (200, HTML, og('<meta property="og:image" content="/image"/>')),
+    "/card-dead-image": (200, HTML, og('<meta property="og:image" content="/404"/>')),
+    "/home": (200, HTML, og("<title>Download reels</title>")),
+    "/landing": (302, {"Location": "/home"}, b""),
     "/redirect-loop": (302, {"Location": "/redirect-loop"}, b""),
     "/json": (200, {"Content-Type": "application/json"}, b"{}"),
     "/broken-image": (504, {"Content-Type": "image/png"}, b"x"),
     "/404": (404, HTML, b""),
 }
-LOADS = {"/video", "/image", "/redirect", "/card", "/card-reversed"}
+LOADS = {"/video", "/image", "/redirect", "/card", "/card-reversed", "/card-image"}
 
 
 class Service(BaseHTTPRequestHandler):
@@ -62,6 +64,11 @@ for path in PAGES:
     assert main.preview_loads(f"http://{host}{path}") == (path in LOADS), path
 assert not main.preview_loads("http://127.0.0.1:1/refused")
 
+# A page of the original site is the service giving up, whatever tags it has.
+main.DEFAULT_DOMAINS["127.0.0.1"] = "original site"
+assert not main.preview_loads(f"http://{host}/card")
+del main.DEFAULT_DOMAINS["127.0.0.1"]
+
 calls = []
 main.bot.send_message = lambda **kw: calls.append("send")
 main.bot.delete_message = lambda **kw: calls.append("delete")
@@ -79,9 +86,16 @@ def handle(text):
 assert handle("look http://vm.tiktok.com/video") == ["send", "delete"]
 assert handle("look http://vm.tiktok.com/landing") == []
 
-# These would point the server's own request at another host.
+# No request at all: links that would point it at another host, and home pages.
 main.preview_loads = lambda url: calls.append(url) or True
-for text in ("tiktok.com@169.254.169.254/x", "https://tiktok.com.evil.host/x", "tiktok.com:80@evil.host/x"):
+for text in (
+    "tiktok.com@169.254.169.254/x",
+    "https://tiktok.com.evil.host/x",
+    "tiktok.com:80@evil.host/x",
+    "https://www.instagram.com/",
+    "https://www.instagram.com/?igsh=1",
+    "instagram.com",
+):
     assert handle(text) == [], text
 
 print("ok")
