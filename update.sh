@@ -5,8 +5,8 @@ set -e
 
 echo "🚀 Начинаю процесс обновления..."
 
-# Переходим в рабочую директорию
-cd /srv/tg-kksave
+# Work in the folder this script lives in, wherever the repo is cloned
+cd "$(dirname "$0")"
 
 echo "🛑 Останавливаю контейнеры..."
 docker-compose down

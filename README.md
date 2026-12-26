@@ -22,8 +22,8 @@ Telegram-бот на базе `pyTelegramBotAPI`, который автомат�
 sudo apt update && sudo apt upgrade -y
 sudo apt install -y git
 cd /opt
-git clone https://github.com/ilianovi3/telegram-reels-tiktok-bot
-cd telegram-reels-tiktok-bot
+git clone https://github.com/iliabuilds/telegram-tiktok-embeddings-wrapper
+cd telegram-tiktok-embeddings-wrapper
 chmod +x install.sh
 ./install.sh
 cp .env.example .env
