@@ -32,6 +32,8 @@ PAGES = {
     "/card-loop": (200, HTML, og('<meta property="og:video" content="/card-loop"/>')),
     "/card-image": (200, HTML, og('<meta property="og:image" content="/image"/>')),
     "/card-dead-image": (200, HTML, og('<meta property="og:image" content="/404"/>')),
+    "/card-placeholder": (200, HTML, og('<meta property="og:image" content="/og-default.png"/>')),
+    "/og-default.png": (200, {"Content-Type": "image/png"}, b"x"),
     "/home": (200, HTML, og("<title>Download reels</title>")),
     "/landing": (302, {"Location": "/home"}, b""),
     "/redirect-loop": (302, {"Location": "/redirect-loop"}, b""),
@@ -39,7 +41,7 @@ PAGES = {
     "/broken-image": (504, {"Content-Type": "image/png"}, b"x"),
     "/404": (404, HTML, b""),
 }
-LOADS = {"/video", "/image", "/redirect", "/card", "/card-reversed", "/card-image"}
+LOADS = {"/video", "/image", "/redirect", "/card", "/card-reversed", "/card-image", "/og-default.png"}
 
 
 class Service(BaseHTTPRequestHandler):
@@ -73,6 +75,7 @@ calls = []
 main.bot.send_message = lambda **kw: calls.append("send")
 main.bot.delete_message = lambda **kw: calls.append("delete")
 main.DOMAINS["tiktok.com"] = host
+main.FALLBACK_DOMAINS.clear()
 
 
 def handle(text):
@@ -86,14 +89,15 @@ def handle(text):
 assert handle("look http://vm.tiktok.com/video") == ["send", "delete"]
 assert handle("look http://vm.tiktok.com/landing") == []
 
-# The fallback domain is asked only when the main one has no media.
+# Fallbacks are asked in order, each only when the ones before it have no media.
 main.DOMAINS["instagram.com"] = "first.example"
-main.FALLBACK_DOMAINS["instagram.com"] = "second.example"
+main.FALLBACK_DOMAINS["instagram.com"] = ["second.example", "first.example", "third.example"]
 main.bot.send_message = lambda **kw: calls.append(kw["text"].split('"')[1])
 for alive, expected in (
     ("first", ["ask first", "http://first.example/p/1", "delete"]),
     ("second", ["ask first", "ask second", "http://second.example/p/1", "delete"]),
-    ("none", ["ask first", "ask second"]),
+    ("third", ["ask first", "ask second", "ask third", "http://third.example/p/1", "delete"]),
+    ("none", ["ask first", "ask second", "ask third"]),
 ):
     main.preview_loads = lambda url, alive=alive: (
         calls.append("ask " + url.split("/")[2].split(".")[0]) or alive in url

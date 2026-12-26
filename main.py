@@ -52,6 +52,8 @@ OG_MEDIA_RES = [
     re.compile(rf"""(?i)<meta(?=[^>]*["']{tag}["'])[^>]*\bcontent=["']([^"']+)""")
     for tag in ("og:video", "og:image")
 ]
+# tiktokez.com puts this logo into og:image when it could not get the post.
+PLACEHOLDER_IMAGE = "/og-default"
 
 DATA_DIR = os.getenv("DATA_DIR", ".")
 os.makedirs(DATA_DIR, exist_ok=True)
@@ -61,8 +63,12 @@ DEFAULT_DOMAINS = {
     "instagram.com": "oginstagram.com",
     "tiktok.com": "tnktok.com",
 }
-# Tried when the main preview domain has no media: each service misses some posts.
-FALLBACK_DOMAINS = {"instagram.com": "instagramkk.com"}
+# Tried in order when the main preview domain has no media: each service misses some
+# posts, and any of them can go down.
+FALLBACK_DOMAINS = {
+    "instagram.com": ["instagramkk.com", "instagramfix.com"],
+    "tiktok.com": ["tiktokez.com"],
+}
 
 
 def load_json(path: str, default: Any) -> Any:
@@ -187,8 +193,8 @@ def preview_loads(url: str) -> bool:
     loads, unless the service gave up and redirected back to the original site.
     """
     # ponytail: the timeout is per read, not per check; add a deadline if a service drips.
-    # ponytail: a service that puts its logo in og:image on dead links (tiktokez.com)
-    # passes; compare with the og:image of its home page if such a domain is ever set.
+    # ponytail: only the logo of tiktokez.com is known; if another service with a logo
+    # on dead links is added, compare with the og:image of its home page instead.
     try:
         with requests.Session() as session:
             session.max_redirects = 5
@@ -211,7 +217,7 @@ def preview_loads(url: str) -> bool:
                         PREVIEW_PAGE_BYTES, decode_content=True
                     ).decode("utf-8", "replace")
                     media = next(filter(None, (r.search(page) for r in OG_MEDIA_RES)), None)
-                    if media is None:
+                    if media is None or PLACEHOLDER_IMAGE in media.group(1):
                         return False
                     url = urljoin(response.url, html.unescape(media.group(1)))
     except Exception as e:
@@ -239,7 +245,8 @@ def replace_links(message):
 
     # The preview link drops the original's subdomains: hosts like vm.kksav.com
     # do not exist.
-    for domain in filter(None, (preview_domain, FALLBACK_DOMAINS.get(main_domain))):
+    # dict.fromkeys drops a repeat: /setdomain may set one of the fallbacks as main.
+    for domain in dict.fromkeys([preview_domain, *FALLBACK_DOMAINS.get(main_domain, [])]):
         preview_url = f"{protocol}{domain}{path}"
         if preview_loads(preview_url):
             break
