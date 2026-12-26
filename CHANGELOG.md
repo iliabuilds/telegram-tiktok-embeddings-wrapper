@@ -1,5 +1,7 @@
 # Changelog
 
+- 2026-12-26: Removed `/play`, `/party` and `/leave` with all party and duration code; `PARTY_INVITE_RESET_MINUTES` is no longer read. (Opus 5.6)
+- 2026-12-26: Message text, links and names are escaped, so a message with `<` next to a link is wrapped instead of being rejected by Telegram. (Opus 5.6)
 - 2026-12-26: An Instagram link that `oginstagram.com` cannot show is tried on `instagramkk.com` before the bot gives up. (Opus 5.6)
 - 2026-12-26: `start.sh`, `stop.sh` and `update.sh` work from the folder they are in instead of a fixed `/srv` path; the README clones from the current repository address. (Opus 5.6)
 - 2026-12-26: Removed `/dota` and `/settaggroup`, which only set the tag list for it. `/play`, `/party` and `/leave` stay. (Opus 5.6)

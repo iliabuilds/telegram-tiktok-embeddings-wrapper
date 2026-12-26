@@ -1,11 +1,8 @@
-import calendar
-import datetime
 import html
 import json
 import os
 import re
 import threading
-from collections import defaultdict
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -27,11 +24,10 @@ TOKEN = os.getenv("TG_BOT_TOKEN")
 if not TOKEN:
     raise ValueError("TG_BOT_TOKEN is not set")
 
-# The preview check blocks a worker for seconds; the default 2 would stall commands.
+# The preview check blocks a worker for seconds; the default 2 would stall other messages.
 bot = telebot.TeleBot(TOKEN, num_threads=8)
 
-# Handlers run in different threads, so one lock guards the shared state
-# (PARTY_MEMBERS, DOMAINS) and the writes to the file.
+# Handlers run in different threads, so one lock guards DOMAINS and its file.
 STATE_LOCK = threading.Lock()
 
 # ADMIN_IDS сравнивается с id ПОЛЬЗОВАТЕЛЯ (from_user.id), а не чата.
@@ -68,9 +64,6 @@ DEFAULT_DOMAINS = {
 # Tried when the main preview domain has no media: each service misses some posts.
 FALLBACK_DOMAINS = {"instagram.com": "instagramkk.com"}
 
-# Через сколько минут после времени готовности инвайт считается протухшим.
-PARTY_INVITE_RESET_MINUTES = int(os.getenv("PARTY_INVITE_RESET_MINUTES", "120"))
-
 
 def load_json(path: str, default: Any) -> Any:
     if os.path.exists(path):
@@ -96,213 +89,13 @@ DOMAINS: dict[str, str] = {
 if not os.path.exists(DOMAINS_FILENAME):
     save_json(DOMAINS_FILENAME, DOMAINS)
 
-PARTY_MEMBERS: dict[str, dict[int, tuple[Any, datetime.datetime]]] = defaultdict(dict)
-
-
-def now() -> datetime.datetime:
-    return datetime.datetime.now(datetime.timezone.utc)
-
 
 def is_admin(message) -> bool:
     return str(message.from_user.id) in ADMIN_IDS
 
 
-# Единицы длительности: y (год) и mo (месяц) считаются по календарю от текущей
-# даты, остальные — фиксированным числом секунд. 'm' — минуты, 'mo' — месяцы.
-DURATION_TOKEN_RE = re.compile(r"(?i)(\d+)\s*(mo|[ymwdhs])?")
-DURATION_SECONDS = {
-    "w": 604800,
-    "d": 86400,
-    "h": 3600,
-    "m": 60,
-    "s": 1,
-}
-
-# Ровно столько минут не конвертируем в часы — показываем числом в минутах.
-NO_CONVERT_MINUTES = {67, 69}
-
-
-def add_calendar(dt: datetime.datetime, years: int, months: int) -> datetime.datetime:
-    """Прибавляет годы и месяцы по календарю, а не простым умножением дней."""
-    total_months = dt.year * 12 + (dt.month - 1) + years * 12 + months
-    year, month = divmod(total_months, 12)
-    month += 1
-    day = min(dt.day, calendar.monthrange(year, month)[1])
-    return dt.replace(year=year, month=month, day=day)
-
-
-def parse_duration(message) -> datetime.datetime | None:
-    """Разбирает длительность из команды вида '/play 1d 1h 1m', '/play 1y 20m',
-    '/play 123' (голое число — минуты).
-
-    Нет аргумента -> готов сейчас. Некорректный аргумент -> None.
-    """
-    text = " ".join(message.text.split()[1:]).lower()
-    if not text.strip():
-        return now()
-
-    # Если после вырезания всех валидных токенов остаётся мусор — аргумент кривой.
-    if DURATION_TOKEN_RE.sub("", text).strip():
-        return None
-
-    years = months = 0
-    seconds = 0
-    matched = False
-    for token in DURATION_TOKEN_RE.finditer(text):
-        matched = True
-        value = int(token.group(1))
-        unit = token.group(2)
-        if unit is None or unit == "m":
-            seconds += value * 60  # голое число и 'm' — минуты
-        elif unit == "y":
-            years += value
-        elif unit == "mo":
-            months += value
-        else:
-            seconds += value * DURATION_SECONDS[unit]
-
-    if not matched:
-        return None
-
-    result = now()
-    if years or months:
-        result = add_calendar(result, years, months)
-    return result + datetime.timedelta(seconds=seconds)
-
-
-def format_duration(total_seconds: float) -> str:
-    """Адаптивно форматирует длительность: дни, часы, минуты, секунды."""
-    total_seconds = int(total_seconds)
-
-    # 67 и 69 минут не конвертируем в часы — оставляем значение в минутах.
-    total_minutes, leftover_seconds = divmod(total_seconds, 60)
-    if leftover_seconds == 0 and total_minutes in NO_CONVERT_MINUTES:
-        return f"{total_minutes} мин"
-
-    days, rem = divmod(total_seconds, 86400)
-    hours, rem = divmod(rem, 3600)
-    minutes, seconds = divmod(rem, 60)
-    parts = []
-    if days:
-        parts.append(f"{days} д")
-    if hours:
-        parts.append(f"{hours} ч")
-    if minutes:
-        parts.append(f"{minutes} мин")
-    if seconds:
-        parts.append(f"{seconds} сек")
-    return " ".join(parts) or "0 сек"
-
-
-def prune_expired_invites(chat_id: str) -> None:
-    """Удаляет протухшие инвайты. Вызывающий должен держать STATE_LOCK."""
-    deadline = now() - datetime.timedelta(minutes=PARTY_INVITE_RESET_MINUTES)
-    party = PARTY_MEMBERS[chat_id]
-    expired = [uid for uid, (_, ready_dt) in party.items() if ready_dt < deadline]
-    for uid in expired:
-        del party[uid]
-
-
-def register_accept(message) -> datetime.datetime | None:
-    """Добавляет отправителя в состав. Возвращает время готовности либо None,
-    если аргумент команды некорректен (в этом случае шлёт подсказку)."""
-    ready_dt = parse_duration(message)
-    if ready_dt is None:
-        bot.reply_to(
-            message,
-            'Использование: "/play 1h 30m" — готов через 1 час 30 минут, '
-            '"/play 15" — через 15 минут, "/play" — готов сейчас. '
-            "Подробнее: /help",
-        )
-        return None
-
-    chat_id = str(message.chat.id)
-    with STATE_LOCK:
-        PARTY_MEMBERS[chat_id][message.from_user.id] = (message.from_user, ready_dt)
-        prune_expired_invites(chat_id)
-    return ready_dt
-
-
-def format_party(chat_id: str) -> str:
-    with STATE_LOCK:
-        prune_expired_invites(chat_id)
-        party = list(PARTY_MEMBERS[chat_id].values())
-
-    current = now()
-    lines = ["Текущий состав:", f"Количество геймеров - {len(party)}"]
-    for player, ready_dt in party:
-        name = f'<a href="tg://user?id={player.id}">{player.first_name.strip()}</a>'
-        if ready_dt <= current:
-            status = "ГОТОВ"
-        else:
-            remaining = (ready_dt - current).total_seconds()
-            status = f"через {format_duration(remaining)}"
-        lines.append(f"{name} - {status}")
-    return "\n".join(lines)
-
-
-@bot.message_handler(commands=["play"])
-def play(message):
-    ready_dt = register_accept(message)
-    if ready_dt is None:
-        return
-
-    name = message.from_user.first_name.strip()
-    if ready_dt <= now():
-        accept_text = f"{name} готов убивать нубиков"
-    else:
-        remaining = (ready_dt - now()).total_seconds()
-        accept_text = f"{name} будет готов убивать нубиков через {format_duration(remaining)}"
-
-    parts = [accept_text, "", format_party(str(message.chat.id))]
-    bot.send_message(chat_id=message.chat.id, text="\n".join(parts), parse_mode="HTML")
-
-
-@bot.message_handler(commands=["party"])
-def party(message):
-    bot.send_message(
-        chat_id=message.chat.id,
-        text=format_party(str(message.chat.id)),
-        parse_mode="HTML",
-    )
-
-
-@bot.message_handler(commands=["leave"])
-def leave_party(message):
-    chat_id = str(message.chat.id)
-    with STATE_LOCK:
-        removed = PARTY_MEMBERS[chat_id].pop(message.from_user.id, None)
-        prune_expired_invites(chat_id)
-
-    name = message.from_user.first_name.strip()
-    if removed is None:
-        bot.reply_to(message, f"{name}, тебя и так не было в пати")
-        return
-
-    parts = [f"{name} покинул пати", "", format_party(chat_id)]
-    bot.send_message(chat_id=message.chat.id, text="\n".join(parts), parse_mode="HTML")
-
-
 HELP_TEXT = "\n".join(
     [
-        "<b>Команды пати:</b>",
-        "/play [время] — записаться в пати",
-        "/leave — покинуть пати",
-        "/party — показать текущий состав",
-        "",
-        "<b>Формат времени</b> (можно комбинировать через пробел):",
-        "без аргумента — готов прямо сейчас",
-        "голое число — минуты, например /play 15",
-        "s — секунды, m — минуты, h — часы, d — дни, w — недели",
-        "mo — месяцы, y — годы (считаются по календарю от текущей даты)",
-        "",
-        "Примеры:",
-        "/play 123 — через 123 минуты",
-        "/play 23h — через 23 часа",
-        "/play 1d 1h 1m — через 1 день 1 час 1 минуту",
-        "/play 1y 20m — через 1 год и 20 минут",
-        "",
-        "<b>Прочее:</b>",
         "/help — эта справка",
         "Ссылки на instagram / tiktok подменяются на превью автоматически",
     ]
@@ -321,7 +114,9 @@ def admin_help_command(message):
         return
 
     with STATE_LOCK:
-        domain_lines = [f"{original} → {preview}" for original, preview in DOMAINS.items()]
+        domain_lines = [
+            html.escape(f"{original} → {preview}") for original, preview in DOMAINS.items()
+        ]
 
     lines = [
         "<b>Админ-команды:</b>",
@@ -455,7 +250,8 @@ def replace_links(message):
     original_url = f"{protocol}{subdomains}{main_domain}{path}"
     pretty_link_text = f"{main_domain}{path_no_args}".rstrip("/")
 
-    hidden_preview = f'<a href="{preview_url}">&#8203;</a>'
+    # Everything from the user is escaped: a bare "<" makes Telegram reject the message.
+    hidden_preview = f'<a href="{html.escape(preview_url)}">&#8203;</a>'
 
     body_parts: list[str] = []
 
@@ -466,16 +262,18 @@ def replace_links(message):
         leftover = re.sub(r"[ \t]+", " ", leftover)
         leftover = re.sub(r"\n{3,}", "\n\n", leftover).strip()
         if leftover:
-            body_parts.append(leftover)
+            body_parts.append(html.escape(leftover))
 
     meta: list[str] = []
     if CONFIG["SHOW_PRETTY_LINK"]:
-        meta.append(f'<a href="{original_url}">🔗 {pretty_link_text}</a>')
+        meta.append(
+            f'<a href="{html.escape(original_url)}">🔗 {html.escape(pretty_link_text)}</a>'
+        )
 
     if CONFIG["SHOW_AUTHOR"] and message.chat.type != "private":
         user = message.from_user
         full_name = f"{user.first_name} {user.last_name or ''}".strip()
-        meta.append(f'<a href="tg://user?id={user.id}">👤 {full_name}</a>')
+        meta.append(f'<a href="tg://user?id={user.id}">👤 {html.escape(full_name)}</a>')
 
     if meta:
         body_parts.append("\n".join(meta))

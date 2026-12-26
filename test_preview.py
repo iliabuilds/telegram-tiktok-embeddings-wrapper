@@ -100,6 +100,23 @@ for alive, expected in (
     )
     assert handle("http://instagram.com/p/1") == expected, (alive, calls)
 
+# User text, links and names reach Telegram as valid HTML.
+main.preview_loads = lambda url: True
+sent = []
+main.bot.send_message = lambda **kw: sent.append(kw["text"])
+main.replace_links(
+    NS(
+        text='i <3 <b> & "you" http://instagram.com/p/1?a="><b>&b=2',
+        chat=NS(id=1, type="group"),
+        from_user=NS(id=1, first_name="<Bob>", last_name="&Co"),
+        message_id=7,
+    )
+)
+assert "i &lt;3 &lt;b&gt; &amp; &quot;you&quot;" in sent[0], sent
+assert 'href="http://first.example/p/1?a=&quot;&gt;&lt;b&gt;&amp;b=2"' in sent[0], sent
+assert "&lt;Bob&gt; &amp;Co" in sent[0], sent
+assert sent[0].count("<") == sent[0].count("<a ") + sent[0].count("</a>"), sent
+
 # No request at all: links that would point it at another host, and home pages.
 main.preview_loads = lambda url: calls.append(url) or True
 for text in (
