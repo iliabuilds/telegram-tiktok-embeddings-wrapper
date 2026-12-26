@@ -1,5 +1,6 @@
 import calendar
 import datetime
+import html
 import json
 import os
 import random
@@ -7,7 +8,9 @@ import re
 import threading
 from collections import defaultdict
 from typing import Any
+from urllib.parse import urljoin
 
+import requests
 import telebot
 from dotenv import load_dotenv
 
@@ -25,7 +28,8 @@ TOKEN = os.getenv("TG_BOT_TOKEN")
 if not TOKEN:
     raise ValueError("TG_BOT_TOKEN is not set")
 
-bot = telebot.TeleBot(TOKEN)
+# The preview check blocks a worker for seconds; the default 2 would stall commands.
+bot = telebot.TeleBot(TOKEN, num_threads=8)
 
 # Обработчики выполняются в разных потоках, поэтому общее состояние
 # (PARTY_MEMBERS, TAG_MEMBERS, DOMAINS) и запись в файлы защищены одним локом.
@@ -36,10 +40,19 @@ ADMIN_IDS: set[str] = {
     part.strip() for part in os.getenv("ADMIN_IDS", "").split(",") if part.strip()
 }
 
-# group(1) — протокол, group(2) — поддомены, group(3) — опциональный kk,
-# group(4) — домен, group(5) — путь
+# group(1): protocol, group(2): subdomains, group(3): optional kk,
+# group(4): domain, group(5): path. The path must start with "/": the bot fetches
+# the rebuilt URL, and "tiktok.com@evil.host/x" would send it to another host.
 URL_PATTERN = re.compile(
-    r"(?i)(?<!\w)(https?://)?((?:[\w-]+\.)*)(kk)?(instagram\.com|tiktok\.com)(\S*)"
+    r"(?i)(?<!\w)(https?://)?((?:[\w-]+\.)*)(kk)?(instagram\.com|tiktok\.com)(/\S*)"
+)
+
+# Preview services answer with media only to Telegram's own crawler.
+PREVIEW_HEADERS = {"User-Agent": "TelegramBot (like TwitterBot)"}
+PREVIEW_TIMEOUT_SECONDS = 10
+PREVIEW_PAGE_BYTES = 256 * 1024
+OG_VIDEO_RE = re.compile(
+    r"""(?i)<meta(?=[^>]*["']og:video["'])[^>]*\bcontent=["']([^"']+)"""
 )
 
 DATA_DIR = os.getenv("DATA_DIR", ".")
@@ -408,6 +421,39 @@ def set_domain(message):
     bot.reply_to(message, f"Домен {original_domain} → {preview_domain}")
 
 
+def preview_loads(url: str) -> bool:
+    """Tell whether the preview link really leads to a video or an image.
+
+    Dead links usually end in a 200 HTML page, so the content type decides. Media
+    bodies are never downloaded. An HTML page counts only when its og:video loads:
+    og:image is often just the service's logo.
+    """
+    # ponytail: the timeout is per read, not per check; add a deadline if a service drips.
+    try:
+        with requests.Session() as session:
+            session.max_redirects = 5
+            session.headers.update(PREVIEW_HEADERS)
+            for _ in range(2):  # the link itself, then the og:video of its page
+                with session.get(
+                    url, stream=True, timeout=PREVIEW_TIMEOUT_SECONDS
+                ) as response:
+                    content_type = response.headers.get("Content-Type", "").lower()
+                    if not response.ok:
+                        return False
+                    if content_type.startswith(("video/", "image/")):
+                        return True
+                    if not content_type.startswith("text/html"):
+                        return False
+                    page = response.raw.read(PREVIEW_PAGE_BYTES, decode_content=True)
+                    video = OG_VIDEO_RE.search(page.decode("utf-8", "replace"))
+                    if video is None:
+                        return False
+                    url = urljoin(response.url, html.unescape(video.group(1)))
+    except Exception as e:
+        print(f"Preview check failed: {e}")
+    return False
+
+
 @bot.message_handler(content_types=["text"])
 def replace_links(message):
     match = URL_PATTERN.search(message.text)
@@ -418,7 +464,7 @@ def replace_links(message):
     subdomains = match.group(2) or ""
     # group(3) — kk, при построении URL не используется
     main_domain = match.group(4).lower()
-    path = match.group(5) or ""
+    path = match.group(5)
 
     preview_domain = DOMAINS.get(main_domain)
     if preview_domain is None:
@@ -429,6 +475,9 @@ def replace_links(message):
     # Превью-ссылка — на превью-домен без поддоменов оригинала
     # (иначе получаются несуществующие хосты вроде vm.kksav.com).
     preview_url = f"{protocol}{preview_domain}{path}"
+    if not preview_loads(preview_url):
+        return  # leave the original message alone
+
     # Оригинальная ссылка — с поддоменами, чтобы реально открывалась.
     original_url = f"{protocol}{subdomains}{main_domain}{path}"
     pretty_link_text = f"{main_domain}{path_no_args}".rstrip("/")
