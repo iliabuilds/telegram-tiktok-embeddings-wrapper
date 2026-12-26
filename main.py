@@ -62,7 +62,7 @@ TAG_MEMBERS_FILENAME = os.path.join(DATA_DIR, "tag_members.json")
 
 DEFAULT_DOMAINS = {
     "instagram.com": "instagramkk.com",
-    "tiktok.com": "kksav.com",
+    "tiktok.com": "tnktok.com",
 }
 
 # Через сколько минут после времени готовности инвайт считается протухшим.

@@ -1,4 +1,5 @@
 # Changelog
 
+- 2026-12-26: The default TikTok preview domain is `tnktok.com`: `kksav.com` returned no media for live videos. An existing `domains.json` keeps its value until `/setdomain tiktok.com tnktok.com`. (Opus 5.6)
 - 2026-12-26: A link is replaced only when its preview really leads to a video or an image; otherwise the original message stays and the bot is silent. Links whose domain is not followed by "/" are ignored, so a message cannot point the check at another host. (Opus 5.6)
 - 2026-12-26: Removed the Twitter / X link wrapper; Twitter entries in a saved `domains.json` are ignored on load. (Opus 5.6)
