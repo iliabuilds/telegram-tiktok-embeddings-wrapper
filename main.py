@@ -3,7 +3,6 @@ import datetime
 import html
 import json
 import os
-import random
 import re
 import threading
 from collections import defaultdict
@@ -31,8 +30,8 @@ if not TOKEN:
 # The preview check blocks a worker for seconds; the default 2 would stall commands.
 bot = telebot.TeleBot(TOKEN, num_threads=8)
 
-# Обработчики выполняются в разных потоках, поэтому общее состояние
-# (PARTY_MEMBERS, TAG_MEMBERS, DOMAINS) и запись в файлы защищены одним локом.
+# Handlers run in different threads, so one lock guards the shared state
+# (PARTY_MEMBERS, DOMAINS) and the writes to the file.
 STATE_LOCK = threading.Lock()
 
 # ADMIN_IDS сравнивается с id ПОЛЬЗОВАТЕЛЯ (from_user.id), а не чата.
@@ -61,7 +60,6 @@ OG_MEDIA_RES = [
 DATA_DIR = os.getenv("DATA_DIR", ".")
 os.makedirs(DATA_DIR, exist_ok=True)
 DOMAINS_FILENAME = os.path.join(DATA_DIR, "domains.json")
-TAG_MEMBERS_FILENAME = os.path.join(DATA_DIR, "tag_members.json")
 
 DEFAULT_DOMAINS = {
     "instagram.com": "oginstagram.com",
@@ -96,8 +94,6 @@ DOMAINS: dict[str, str] = {
 if not os.path.exists(DOMAINS_FILENAME):
     save_json(DOMAINS_FILENAME, DOMAINS)
 
-# Ключи чатов — строки, чтобы состояние переживало сериализацию в JSON.
-TAG_MEMBERS: dict[str, list[str]] = load_json(TAG_MEMBERS_FILENAME, {})
 PARTY_MEMBERS: dict[str, dict[int, tuple[Any, datetime.datetime]]] = defaultdict(dict)
 
 
@@ -243,44 +239,8 @@ def format_party(chat_id: str) -> str:
     return "\n".join(lines)
 
 
-@bot.message_handler(commands=["settaggroup"])
-def set_tag_group(message):
-    member_ids = message.text.replace("@", "").split()[1:]
-    chat_id = str(message.chat.id)
-    with STATE_LOCK:
-        TAG_MEMBERS[chat_id] = member_ids
-        save_json(TAG_MEMBERS_FILENAME, TAG_MEMBERS)
-    bot.reply_to(
-        message,
-        f"Tag group for this chat is set. {len(member_ids)} members: "
-        f"{', '.join(member_ids) or '—'}",
-    )
-
-
-@bot.message_handler(commands=["dota"])
-def dota(message):
-    if register_accept(message) is None:
-        return
-
-    chat_id = str(message.chat.id)
-    tags = ["@" + member for member in TAG_MEMBERS.get(chat_id, [])]
-    random.shuffle(tags)
-
-    parts = [
-        "Вы были приглашены в Dota 2!",
-        "",
-        "ПРИНЯТЬ ПРИГЛАШЕНИЕ /play",
-        "",
-        format_party(chat_id),
-    ]
-    if tags:
-        parts += ["", "", " ".join(tags)]
-
-    bot.send_message(chat_id=message.chat.id, text="\n".join(parts), parse_mode="HTML")
-
-
 @bot.message_handler(commands=["play"])
-def play_dota_party(message):
+def play(message):
     ready_dt = register_accept(message)
     if ready_dt is None:
         return
@@ -324,7 +284,6 @@ def leave_party(message):
 HELP_TEXT = "\n".join(
     [
         "<b>Команды пати:</b>",
-        "/dota [время] — позвать всех в Dota 2 и записаться самому",
         "/play [время] — записаться в пати",
         "/leave — покинуть пати",
         "/party — показать текущий состав",
@@ -366,7 +325,6 @@ def admin_help_command(message):
         "<b>Админ-команды:</b>",
         "/announce &lt;chat_id&gt; &lt;текст&gt; — отправить сообщение в чат от имени бота",
         "/setdomain &lt;оригинал&gt; &lt;превью&gt; — сменить превью-домен для подмены ссылок",
-        "/settaggroup @user1 @user2 … — задать группу для тега при /dota",
         "",
         "<b>Текущие превью-домены:</b>",
         *domain_lines,
